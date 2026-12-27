@@ -1,0 +1,441 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\usepackage{cite}
+\newcommand{\EsaveFLvsGFE}{31.9}
+\newcommand{\EsaveFCvsGFE}{7.9}
+\newcommand{\CsaveFCvsGFB}{87.9}
+\newcommand{\EsaveFLvsGFB}{7.5}
+\newcommand{\FCdsr}{76.8}
+\newcommand{\EOdsr}{94.5}
+\newcommand{\EOenergy}{562.8}
+\newcommand{\GFEenergy}{612.8}
+\newcommand{\FCenergy}{665.7}
+\newcommand{\GFEoff}{60}
+\newcommand{\GFBoff}{12}
+
+
+\definecolor{cteal}{RGB}{0,128,115}
+\definecolor{corange}{RGB}{210,105,30}
+\definecolor{cblue}{RGB}{30,90,190}
+\definecolor{cred}{RGB}{180,40,40}
+\definecolor{cpurple}{RGB}{110,50,160}
+\definecolor{cgray}{RGB}{90,90,90}
+\tikzset{
+  box/.style={rectangle,rounded corners=3pt,draw=#1,fill=#1!10,align=center,
+              minimum height=0.7cm,font=\footnotesize,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]},thick}}
+
+\begin{document}
+\title{GreenFarm-Offload: Energy-Aware Task Offloading\\
+for Green Edge Computing in Smart Agriculture}
+\author{\IEEEauthorblockN{Mohamed Derkaoui and Ishak Hammeddah}
+\IEEEauthorblockA{Laboratoire d'Électronique, Traitement Avancé du Signal et Micro-ondes (LESM)\\
+Université de Saïda -- Dr. Moulay Tahar, Saïda, Algeria}}
+\maketitle
+
+\begin{abstract}
+Battery-powered edge nodes in agricultural IoT must choose, for every inference
+task, between computing locally and sending the input to a cloud model.
+Local computing drains the battery; offloading spends radio energy, adds
+latency, and fails when the link is poor. We present GreenFarm-Offload, a
+per-task routing rule that scores both venues with a weighted sum of energy,
+latency and cloud cost, normalised over a sliding window, and that enforces
+per-task deadlines as hard constraints. We evaluate it in a Monte Carlo
+simulator on two workloads: leaf-image classification and sensor-window
+classification. All hardware, network and price parameters are
+assumptions, not measurements, and no field data were used. On the image
+workload, the energy-weighted configuration lowers mean energy per task by
+\EsaveFLvsGFE\,\% against full-local execution and by \EsaveFCvsGFE\,\% against
+full-cloud execution while meeting every deadline, whereas full-cloud meets
+only \FCdsr\,\% of them. An energy-only rule uses less energy still
+(\EOenergy\,mJ) but misses \,5.5\,\% of deadlines. On the sensor-window
+workload, local execution is always cheaper and the policy learns to never
+offload. The simulator is released with the paper.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Green AI, edge computing, task offloading, TinyML, smart agriculture, energy efficiency
+\end{IEEEkeywords}
+
+\section{Introduction}
+A node in a remote field cannot assume a charger or a good radio link.
+Batteryless and intermittently powered sensing is an active research
+direction precisely because batteries are costly to replace at scale
+\cite{hester2017}. Connectivity is the second constraint: a global analysis
+found that only 24--37\,\% of farms smaller than 1\,ha are served by 3G or 4G,
+against 74--80\,\% of farms larger than 200\,ha \cite{mehrabi2021}.
+
+Both constraints bear on one decision. If an edge node runs a neural network
+itself, it pays in computation energy. If it uploads the input, it pays in radio
+energy and waits for a link that may not deliver. Neither choice is best in
+general, and the better one changes with payload size, model size, and the
+instantaneous channel rate.
+
+We study this decision as an online routing problem and make three
+contributions:
+\begin{enumerate}
+\item a per-task cost model and routing rule (GreenFarm-Offload) that trades
+  energy, latency and cloud cost under hard deadlines (Section~\ref{sec:method});
+\item an open Monte Carlo simulator, with every parameter stated, that
+  reproduces all results (Section~\ref{sec:exp});
+\item an evaluation that reports where offloading helps, where it does not, and
+  where our own rule falls short of a simpler baseline (Section~\ref{sec:res}).
+\end{enumerate}
+We do not claim field validation. The results show how the rule behaves under
+stated assumptions; a hardware deployment is future work.
+
+\section{Related Work}
+\textbf{Offloading in mobile-edge computing.}
+Mao et al.\ \cite{mao2017} give an online algorithm that jointly manages radio
+and computation resources for multi-user MEC, minimising long-term average
+weighted-sum power subject to task-buffer stability, with an $[O(1/V),O(V)]$
+power--delay trade-off. Wang et al.\ \cite{wang2018} minimise access-point energy
+in a wireless-powered MEC system under per-user latency constraints, allowing
+users to compute locally or offload part of a task. Ren et al.\ \cite{ren2019}
+split tasks between an edge node and a cloud server to minimise weighted-sum
+latency and derive a closed-form splitting rule. Liu et al.\ \cite{liu2023}
+handle tasks with dependent subtasks across device, edge and cloud. These works
+target mobile or cellular settings; none treats agricultural payloads or rural
+link quality.
+
+\textbf{Edge computing in agriculture.}
+Reviews describe edge computing in agricultural IoT and list task allocation among
+the open challenges \cite{zhang2020,gong2025}; a recent review of cloud--edge--device
+collaboration names intelligent scheduling algorithms and lightweight edge AI as
+research directions \cite{yu2025}. Majeed et al.\ \cite{majeed2024} deploy
+lightweight CNNs for tomato-disease detection on standalone edge devices and
+compare Jetson, Raspberry Pi and Coral boards on classification time and cost.
+Smart-irrigation modules with neural decision making have been built at low
+cost \cite{nawandar2019}. These systems fix where inference runs.
+
+\textbf{TinyML and Green AI.}
+TinyML surveys \cite{dutta2021} and benchmarks that measure accuracy, latency and
+energy together \cite{banbury2021} support running models on constrained
+hardware; architecture search can fit models into microcontroller memory and
+latency budgets \cite{banbury2020}. The Green AI line argues that energy should be
+reported next to accuracy \cite{schwartz2020} and quantifies the energy and
+carbon cost of model development \cite{strubell2019,patterson2022}.
+
+\textbf{Gap.}
+In the works above we found no per-task, deadline-constrained
+routing rule for battery-powered agricultural nodes that scores energy, latency
+and cloud cost together. This is a statement about the works we examined, not a
+survey-level claim.
+
+\section{Proposed Method}\label{sec:method}
+\subsection{System and Task Model}
+Fig.~\ref{fig:arch} shows the setting: sensors feed a battery-powered edge node,
+which runs a compressed model locally or uploads the input to a cloud model.
+A task $k$ has payload $\delta_k$ (bits), local compute $s_k$ (multiply-accumulates,
+MACs) and deadline $d_k$ (s). The routing variable is $x_k\in\{0,1\}$
+($1$ = offload).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=0.45cm and 0.5cm]
+\node[box=cteal] (s) {IoT\\sensors};
+\node[box=corange,right=0.7cm of s] (e) {Edge node\\runtime monitor\\+ router};
+\node[box=cpurple,above right=0.2cm and 0.8cm of e] (l) {Local\\TinyML};
+\node[box=cblue,below right=0.2cm and 0.8cm of e] (c) {Cloud\\model};
+\node[box=cgray,right=3.9cm of e] (a) {Result /\\actuation};
+\draw[arr] (s)--(e);
+\draw[arr] (e)--(l) node[midway,above,font=\scriptsize,sloped]{cheap};
+\draw[arr] (e)--(c) node[midway,below,font=\scriptsize,sloped]{beneficial};
+\draw[arr] (l)--(a); \draw[arr] (c)--(a);
+\end{tikzpicture}
+\caption{Routing architecture. The router reads battery state and channel rate,
+scores both venues, and dispatches each task to one of them.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Cost Model}
+Local execution takes $T^{\mathrm{loc}}_k=s_k/\mu$ with effective throughput $\mu$
+(MAC/s) and costs $E^{\mathrm{loc}}_k=P_{\mathrm{c}}T^{\mathrm{loc}}_k$ for
+incremental compute power $P_{\mathrm{c}}$.
+Offloading at instantaneous uplink rate $R$ takes transfer time
+$\delta_k/R$, capped by a timeout $\theta$; a transfer that hits the timeout fails.
+\begin{align}
+E^{\mathrm{off}}_k &= P_{\mathrm{tx}}\min\!\left(\tfrac{\delta_k}{R},\theta\right)+E_0,\\
+T^{\mathrm{off}}_k &= \tau_0+\min\!\left(\tfrac{\delta_k}{R},\theta\right)+\rho+\sigma,
+\end{align}
+where $E_0,\tau_0$ are the fixed radio wake-up energy and setup delay, $\rho$ is the
+round-trip time, and $\sigma$ is cloud service time. Cloud cost is
+$\Phi_k=\pi\sigma/3600$ for an instance price $\pi$ per hour.
+
+\subsection{Routing Rule}
+For each metric $m\in\{E,T,\Phi\}$ let $\tilde m$ be the min--max normalisation over
+the last $W=64$ tasks (both venues). The score of venue $x$ is
+\begin{equation}
+\mathcal{C}_k(x)=w_E\tilde E_k(x)+w_T\tilde T_k(x)+w_\Phi\tilde\Phi_k(x),
+\quad \textstyle\sum w=1.
+\end{equation}
+Algorithm~\ref{alg:route} routes the task. If only one venue meets the deadline it is
+chosen; otherwise the lower score wins. The rule is greedy and decides each task
+independently; we do not claim optimality for the joint integer program over a
+task sequence.
+
+\begin{algorithm}[t]
+\caption{GreenFarm-Offload routing of task $k$}\label{alg:route}
+\begin{algorithmic}[1]
+\State Estimate $E,T,\Phi$ for both venues from payload and current rate $R$
+\State Update the sliding window $\mathcal W$ with these values
+\If{$T^{\mathrm{loc}}_k\le d_k$ \textbf{and} $T^{\mathrm{off}}_k>d_k$} \State $x_k\gets0$
+\ElsIf{$T^{\mathrm{off}}_k\le d_k$ \textbf{and} $T^{\mathrm{loc}}_k>d_k$} \State $x_k\gets1$
+\Else \State $x_k\gets\mathbf 1[\mathcal C_k(1)<\mathcal C_k(0)]$
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Setup}\label{sec:exp}
+\subsection{Workloads}
+\textbf{W1, leaf-image classification.} The workload mirrors a MobileNetV2-class
+classifier \cite{sandler2018} applied to leaf photographs of the kind released
+in PlantVillage \cite{hughes2015}. We train no model and use no dataset content:
+only the compute and payload profile enters the simulator. Local compute is
+$300$ M MACs, the figure reported for the standard MobileNetV2 configuration.
+Payload is drawn uniformly from 20--120\,kB, an assumed range for JPEG-compressed
+leaf images; deadline is 1.5\,s.
+
+\textbf{W2, sensor-window classification.} The input is a 48-hour window of 8
+channels (48$\times$8 float32 $=1{,}536$\,B) fed to a three-layer LSTM with hidden
+size 128. Per time step the MAC count is $4\cdot128\cdot(8+128)+2\cdot4\cdot128\cdot(128+128)
+\approx3.3\times10^{5}$, so $\approx1.6\times10^{7}$ MACs per window. The cloud
+runs the same model. Deadline is 30\,s.
+
+\subsection{Simulation Parameters}
+Table~\ref{tab:par} lists all parameters. Every one is an assumption chosen to be
+plausible for a low-power ARM edge node on an LTE-M-class link; none was measured
+by us, and the conclusions about \emph{where} the crossover lies depend on them.
+The uplink rate is log-normal, $\ln R\sim\mathcal N(\ln R_{\mathrm{med}},0.9^2)$.
+
+\begin{table}[t]
+\centering\caption{Simulation parameters (all assumed).}\label{tab:par}
+\footnotesize
+\begin{tabular}{llr}
+\toprule
+Symbol & Meaning & Value\\\midrule
+$\mu$ & edge throughput & 0.4 GMAC/s\\
+$P_{\mathrm c}$ & incremental compute power & 1.2 W\\
+$P_{\mathrm{tx}}$ & transmit power & 0.5 W\\
+$E_0,\tau_0$ & radio overhead per transfer & 0.25 J, 0.10 s\\
+$R_{\mathrm{med}}$ & median uplink rate & 1 Mbit/s\\
+$\theta$ & transfer timeout & 10 s\\
+$\rho$ & round-trip time & 80 ms\\
+$\sigma$ & cloud service time (W1 / W2) & 0.25 s / 0.01 s\\
+$\pi$ & instance price & \$0.0416/h\\
+$W$ & normalisation window & 64 tasks\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baselines, Metrics, Protocol}
+Baselines: Full-Local (FL), Full-Cloud (FC), Random (RND, $p=0.5$), Latency-Only (LO,
+lower $T$), Energy-Only (EO, lower $E$). Neither LO nor EO checks deadlines.
+GreenFarm-B uses $(w_E,w_T,w_\Phi)=(0.5,0.3,0.2)$ and GreenFarm-E uses
+$(0.8,0.1,0.1)$; GreenFarm-B was fixed first; GreenFarm-E was added after a first run showed that the balanced setting rarely offloads, so its weights are not independent of the evaluation. We report the full weight sweep.
+Metrics: mean energy per task, mean latency, mean cloud cost, deadline satisfaction
+rate (DSR), and offload rate. A failed transfer counts as a missed deadline and is not
+retried locally. Each configuration runs 20 seeds of 10{,}000 tasks; tables give means
+with 95\,\% confidence half-widths over seeds.
+
+\section{Results}\label{sec:res}
+\subsection{Main Comparison}
+Table~\ref{tab:main} gives the results at the default 1\,Mbit/s median rate.
+On W1, GreenFarm-E uses \GFEenergy\,mJ per task: \EsaveFLvsGFE\,\% below FL and
+\EsaveFCvsGFE\,\% below FC (\FCenergy\,mJ), with 100\,\% DSR. FC meets only \FCdsr\,\%
+of deadlines. EO has the lowest energy (\EOenergy\,mJ) but a DSR of \EOdsr\,\%, so
+GreenFarm-E pays \,\mbox{$\approx$}\,50\,mJ per task for deadline compliance.
+GreenFarm-B saves little energy (\EsaveFLvsGFB\,\% below FL) but cuts cloud cost
+by \CsaveFCvsGFB\,\% against FC and offloads only \GFBoff\,\% of tasks.
+On W2, offloading never pays: transmission plus radio overhead exceeds the 48\,mJ
+local cost, and all deadline-aware rules route every task locally.
+
+\begin{table}[t]
+\centering\caption{Main results, 20 seeds $\times$ 10{,}000 tasks. Energy and DSR: mean $\pm$ 95\,\% CI.}
+\label{tab:main}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Method & Energy (mJ) & Lat. (ms) & Cost ($\mu$\$) & DSR (\%) & Off. (\%)\\\midrule
+\multicolumn{6}{l}{\textit{W1: leaf-image classification}}\\
+Full-Local & 900.0 $\pm$ 0.0 & 750 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+Full-Cloud & 665.7 $\pm$ 2.8 & 1261 & 2.89 & 76.8 $\pm$ 0.2 & 100\\
+Random & 784.0 $\pm$ 1.6 & 1008 & 1.44 & 88.3 $\pm$ 0.1 & 50\\
+Latency-Only & 718.4 $\pm$ 0.9 & 705 & 0.94 & 100.0 $\pm$ 0.0 & 33\\
+Energy-Only & \textbf{562.8} $\pm$ 0.9 & 883 & 2.38 & 94.5 $\pm$ 0.1 & 82\\
+GreenFarm-B & 832.9 $\pm$ 2.7 & 735 & 0.35 & 100.0 $\pm$ 0.0 & 12\\
+GreenFarm-E & 612.8 $\pm$ 2.2 & 768 & 1.75 & 100.0 $\pm$ 0.0 & 60\\
+\midrule
+\multicolumn{6}{l}{\textit{W2: sensor-window classification}}\\
+Full-Local & \textbf{48.0} $\pm$ 0.0 & 40 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+Full-Cloud & 259.2 $\pm$ 0.0 & 208 & 0.12 & 100.0 $\pm$ 0.0 & 100\\
+Random & 153.3 $\pm$ 0.6 & 124 & 0.06 & 100.0 $\pm$ 0.0 & 50\\
+Latency-Only & \textbf{48.0} $\pm$ 0.0 & 40 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+Energy-Only & \textbf{48.0} $\pm$ 0.0 & 40 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+GreenFarm-B & \textbf{48.0} $\pm$ 0.0 & 40 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+GreenFarm-E & \textbf{48.0} $\pm$ 0.0 & 40 & 0.00 & 100.0 $\pm$ 0.0 & 0\\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Channel Sensitivity}
+Figs.~\ref{fig:chE} and~\ref{fig:chD} vary the median uplink rate for W1. At or
+below 200\,kbit/s the rule almost never offloads and tracks FL, while FC meets
+under 20\,\% of deadlines. As the median rate rises the rule offloads more; at
+5\,Mbit/s it is within a few percent of FC's energy and keeps 100\,\% DSR. EO's DSR
+stays between 92\,\% and 99.6\,\% across the sweep.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=5.2cm,xmode=log,xlabel={Median uplink rate (kbit/s)},
+ylabel={Energy per task (mJ)},legend style={font=\tiny,at={(0.98,0.98)},anchor=north east},
+tick label style={font=\footnotesize},ymajorgrids]
+\addplot[thick,cgray,mark=square*,mark size=1.5pt] table[x=x,y=y]{ch_FL_E.dat};
+\addplot[thick,corange,mark=triangle*,mark size=1.5pt] table[x=x,y=y]{ch_FC_E.dat};
+\addplot[thick,cred,mark=x,mark size=2pt] table[x=x,y=y]{ch_EO_E.dat};
+\addplot[thick,cblue,mark=*,mark size=1.5pt] table[x=x,y=y]{ch_GFE_E.dat};
+\addplot[thick,cteal,dashed,mark=o,mark size=1.5pt] table[x=x,y=y]{ch_GFB_E.dat};
+\legend{FL,FC,EO,GreenFarm-E,GreenFarm-B}
+\end{axis}
+\end{tikzpicture}
+\caption{W1 energy per task versus median uplink rate.}\label{fig:chE}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=5.2cm,xmode=log,xlabel={Median uplink rate (kbit/s)},
+ylabel={DSR (\%)},ymin=0,ymax=105,legend style={font=\tiny,at={(0.98,0.5)},anchor=east},
+tick label style={font=\footnotesize},ymajorgrids]
+\addplot[thick,cgray,mark=square*,mark size=1.5pt] table[x=x,y=y]{ch_FL_D.dat};
+\addplot[thick,corange,mark=triangle*,mark size=1.5pt] table[x=x,y=y]{ch_FC_D.dat};
+\addplot[thick,cred,mark=x,mark size=2pt] table[x=x,y=y]{ch_EO_D.dat};
+\addplot[thick,cblue,mark=*,mark size=1.5pt] table[x=x,y=y]{ch_GFE_D.dat};
+\legend{FL,FC,EO,GreenFarm-E}
+\end{axis}
+\end{tikzpicture}
+\caption{W1 deadline satisfaction versus median uplink rate.}\label{fig:chD}
+\end{figure}
+
+\subsection{Weight Sweep and Deadline Guard}
+Table~\ref{tab:w} sweeps the weights for W1. Energy falls only when $w_E$ dominates:
+at $w_E=0.8$ the rule offloads 60\,\% of tasks, at $w_E\le0.34$ at most 5\,\%. The
+cloud-cost weight acts as a brake because the normalised cost term is $0$ for local
+execution and $1$ for the cloud whenever both appear in the window.
+Table~\ref{tab:a} removes the hard deadline rule from GreenFarm-E. At the 1.5\,s
+deadline the score alone already avoids late transfers, so the rule is redundant. At
+tighter deadlines it matters: at 1.0\,s the unguarded variant meets 89.5\,\% of
+deadlines against 100\,\% and uses 5.1\,\% less energy, and at 0.9\,s it meets 83.3\,\%.
+
+\begin{table}[t]
+\centering\caption{W1 weight sweep (GreenFarm, 20 seeds).}\label{tab:w}
+\footnotesize
+\begin{tabular}{ccccccc}
+\toprule$w_E$&$w_T$&$w_\Phi$&Energy (mJ)&Lat. (ms)&Cost ($\mu$\$)&Off. (\%)\\\midrule
+0.8 & 0.1 & 0.1 & 616 & 768 & 1.73 & 60\\
+0.6 & 0.2 & 0.2 & 801 & 733 & 0.54 & 19\\
+0.5 & 0.3 & 0.2 & 834 & 735 & 0.35 & 12\\
+0.34 & 0.33 & 0.33 & 899 & 750 & 0.00 & 0\\
+0.2 & 0.6 & 0.2 & 896 & 748 & 0.02 & 1\\
+0.1 & 0.8 & 0.1 & 871 & 740 & 0.14 & 5\\
+0.2 & 0.2 & 0.6 & 900 & 750 & 0.00 & 0\\
+0.1 & 0.1 & 0.8 & 900 & 750 & 0.00 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering\caption{Deadline-guard ablation, W1, GreenFarm-E.}\label{tab:a}
+\footnotesize
+\begin{tabular}{lccc}
+\toprule Variant & Deadline (s) & Energy (mJ) & DSR (\%)\\\midrule
+with guard & 1.5 & 614 & 100.0 $\pm$ 0.0\\
+without guard & 1.5 & 614 & 100.0 $\pm$ 0.0\\
+with guard & 1.0 & 646 & 100.0 $\pm$ 0.0\\
+without guard & 1.0 & 614 & 89.5 $\pm$ 0.3\\
+with guard & 0.9 & 670 & 100.0 $\pm$ 0.0\\
+without guard & 0.9 & 614 & 83.3 $\pm$ 0.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Tasks per Energy Budget}
+Table~\ref{tab:b} counts the tasks served before a 2\,kJ budget is exhausted, with no
+harvesting. On W1, GreenFarm-E serves $\approx$3{,}250 tasks against 2{,}220 for FL
+(+46\,\%); EO serves more ($\approx$3{,}545) at the cost of missed deadlines. On W2,
+local execution serves $\approx$41{,}700 tasks and FC only $\approx$7{,}700.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=5cm,xlabel={Mean latency (ms)},ylabel={Mean energy (mJ)},
+tick label style={font=\footnotesize},ymajorgrids,xmajorgrids]
+\addplot[thick,cblue,mark=*,mark size=1.8pt] table[x=x,y=y]{pareto.dat};
+\end{axis}
+\end{tikzpicture}
+\caption{W1 energy--latency points obtained by sweeping the weights of Table~\ref{tab:w}.}\label{fig:par}
+\end{figure}
+
+\begin{table}[t]
+\centering\caption{Tasks served from a 2\,kJ budget (mean of 20 seeds).}\label{tab:b}
+\footnotesize
+\begin{tabular}{lcc}
+\toprule Method & W1 & W2\\\midrule
+Full-Local & 2\,222 & 41\,666\\
+Full-Cloud & 2\,985 & 7\,716\\
+Random & 2\,548 & 12\,992\\
+Latency-Only & 2\,778 & 41\,666\\
+Energy-Only & 3\,545 & 41\,666\\
+GreenFarm-B & 2\,393 & 41\,667\\
+GreenFarm-E & 3\,247 & 41\,667\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+The simulation supports a narrow claim: with deadline-aware routing, an edge node
+keeps all deadlines and saves energy compared with always-local execution whenever
+the link is good enough, and it avoids the collapse of always-cloud execution when the
+link is poor. It does not show that GreenFarm beats every alternative. EO uses less
+energy; the price of GreenFarm-E is the deadline guarantee. The weight sweep also shows the
+rule is sensitive to its weights, and GreenFarm-E's weights were chosen after seeing a first run on the same simulator, not on separate data, so its advantage over GreenFarm-B is partly a tuning effect.
+
+\textbf{Limitations.} (i) All parameters are assumed; the crossover rate
+would move with real power and throughput measurements. (ii) The simulator ignores
+accuracy: in practice the cloud model may be more accurate than the compressed local
+model, which would favour offloading. (iii) There is no battery recharge, no queueing,
+and a failed transfer is not retried locally. (iv) W2 uses the same model in the cloud, so
+offloading cannot help it by construction. (v) The cloud price is an on-demand
+assumption that may be outdated. (vi) One edge node is simulated.
+
+\section{Conclusion and Future Work}
+GreenFarm-Offload routes each task by weighted energy, latency and cost under hard
+deadlines. In simulation it cuts W1 energy by \EsaveFLvsGFE\,\% against full-local
+execution with no missed deadline, and correctly keeps small sensor-window tasks
+local. Future work: measure power and throughput on real boards and an LTE-M link;
+include model accuracy in the score; add battery state and harvesting; and extend the
+rule to several cooperating edge nodes.
+
+\section*{Declarations}
+\textbf{Data and code availability.} \texttt{greenfarm\_sim.py} regenerates every
+number and figure; no dataset is redistributed. \textbf{Ethics.} No human or animal
+subjects. \textbf{Author contributions (CRediT), conflicts of interest, funding:}
+to be completed by the authors. \textbf{AI-use statement:} a generative AI assistant
+(Claude) helped draft the simulator and the text; the authors must verify and
+take responsibility for the content.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

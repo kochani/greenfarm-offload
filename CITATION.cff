@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it."
+title: "GreenFarm-Offload: energy-aware task offloading simulator"
+version: 1.0.0
+date-released: 2026-12-27
+authors:
+  - family-names: Derkaoui
+    given-names: Mohamed
+  - family-names: Hammeddah
+    given-names: Ishak
+license: MIT
+repository-code: "https://github.com/<your-user>/greenfarm-offload"
